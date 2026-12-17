@@ -5,6 +5,7 @@ import ApplicationRow from '../components/ApplicationRow';
 import StatsBar from '../components/StatsBar';
 import Spinner from '../components/Spinner';
 import Alert from '../components/Alert';
+import ConfirmDialog from '../components/ConfirmDialog';
 import useDebounce from '../hooks/useDebounce';
 import { statusLabel } from '../utils/format';
 
@@ -87,8 +88,13 @@ export default function DashboardPage() {
     }
   };
 
-  const handleDelete = async (application) => {
-    if (!window.confirm(`Delete your application to ${application.company}? This cannot be undone.`)) return;
+  // Deleting asks first: the row's Delete button only remembers which
+  // application is pending, and the dialog's Delete button does the work.
+  const [pendingDelete, setPendingDelete] = useState(null);
+
+  const confirmDelete = async () => {
+    const application = pendingDelete;
+    setPendingDelete(null); // close the dialog; the row's busy state shows progress
     setBusyId(application.id);
     setActionError('');
     try {
@@ -192,7 +198,7 @@ export default function DashboardPage() {
               application={application}
               busy={busyId === application.id}
               onStatusChange={handleStatusChange}
-              onDelete={handleDelete}
+              onDelete={setPendingDelete}
             />
           ))}
         </ul>
@@ -216,6 +222,19 @@ export default function DashboardPage() {
           </button>
         </nav>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="Delete application?"
+        confirmLabel="Delete"
+        danger
+        onConfirm={confirmDelete}
+        onCancel={() => setPendingDelete(null)}
+      >
+        <p>
+          Delete your application to <strong>{pendingDelete?.company}</strong>? This cannot be undone.
+        </p>
+      </ConfirmDialog>
     </>
   );
 }
