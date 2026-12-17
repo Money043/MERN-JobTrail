@@ -125,7 +125,7 @@ Errors always look like this:
 **Prerequisites:** Node.js 20 or later and npm. MongoDB is optional for a quick try-out (see option A).
 
 ```bash
-git clone https://github.com/Money043/MERN-Project.git jobtrail
+git clone https://github.com/Money043/MERN-JobTrail.git jobtrail
 ```
 
 ```bash
@@ -195,7 +195,7 @@ npm test
 This runs both suites:
 
 - **API (27 tests):** `server/tests/`. Real HTTP requests through Supertest against a fresh in-memory MongoDB. They cover register/login/me, password hashing, duplicate emails, validation messages, malformed JSON, unknown routes, CRUD, the database state after each write, filtering, regex-safe search, pagination, sorting, stats, follow-ups due, and **isolation between users** (user B gets 404 on user A's records, and nothing is changed).
-- **UI (9 tests):** `client/src/**/*.test.*`. Form validation, submitting values, showing server-side field errors, pre-filling the edit form, and date helpers.
+- **UI (24 tests):** `client/src/**/*.test.*`. Form validation, submitting values, showing server-side field errors, pre-filling the edit form, date helpers, the `ConfirmDialog` component, and the dashboard's delete flow (Cancel never calls the API; Delete removes the row and reloads).
 
 Other checks:
 
@@ -251,26 +251,17 @@ Checked in the browser against the running app:
 - **Search uses a case-insensitive regex.** Fine at one user's scale. For large data sets a MongoDB text index or Atlas Search would be better.
 - **Dates are calendar dates stored as UTC midnight.** "Due today" is computed in UTC, so for users far from UTC the highlight can switch a few hours early or late.
 - **Rate limiting is in-memory.** It resets on restart and isn't shared between multiple server instances.
-- **Deleting uses the browser's `confirm()` dialog** rather than a custom modal, and there is no undo.
+- **Deleting can't be undone.** It asks for confirmation first, but there is no trash or undo.
 - **No end-to-end browser tests in CI.** The full UI flow was tested manually (see the table above).
+- **`npm run dev:memory` logs you out on every API restart.** The in-memory database is wiped, so existing tokens point to accounts that no longer exist. Use a real MongoDB with a fixed `JWT_SECRET` to keep sessions across restarts.
 - **Not deployed.** It runs locally. Deploying would need a hosted MongoDB (Atlas), the API on a Node host, and the built client served from static hosting with `API_URL` / CORS configured.
 
 ## AI development experience: Code0
-
-> ⚠️ **TODO (Manideep): fill this in yourself after actually using Code0.** The assignment asks for 3–5 real activities. Don't submit invented entries.
-
-How to fill in each entry: say what you asked Code0, what it produced, what **you** checked yourself (ran the tests, read the code, tried it in the browser), and what you kept or changed.
-
-Suggested activities to do with Code0 on this codebase:
-
-1. **Understanding the application.** Ask Code0 to explain how a request to `PATCH /api/applications/:id` flows through `routes → validate → requireAuth → controller → model`, then check its answer against the code.
-2. **Testing.** Ask Code0 to generate a new API test (for example "sorting by follow-up date puts the earliest first") in `server/tests/applications.test.js`, run `npm test`, and fix whatever it got wrong.
-3. **Debugging.** Ask Code0 why stopping the API used to log the user out (bug 1 above) and compare its explanation with the fix in `client/src/context/AuthContext.jsx`.
-4. **Refactoring.** Ask Code0 to replace `window.confirm()` with a reusable `ConfirmDialog` component, then review and test the result.
-5. **API / database.** Ask Code0 to add a feature, such as an "interview date" field end to end (schema → Zod → form → list), and check it in the browser and with tests.
 
 | # | Task | How Code0 helped | What I verified independently | Outcome |
 |---|---|---|---|---|
 | 1 | Understand the request flow for `PATCH /api/applications/:id` | Traced the request through the app middleware, router, auth, Zod validation, controller and error handler, with file and line references | Checked each cited file and line against the source. Two line numbers were slightly off. Its error table listed CastError and duplicate-key responses, which can't happen on this route because the id is checked before the database query and applications have no unique fields. Ran `npm test --prefix server` to confirm the update tests pass. | Confirmed my understanding of the flow. Code0 also pointed out that Zod silently strips unknown body fields, so a client can't overwrite `user` or `_id`. |
 | 2 | Add an API test: `sort=followUp` returns the earliest follow-up date first | Wrote the test in `server/tests/applications.test.js`. It creates three applications with follow-up dates out of order, so the order they were added in can't make it pass by accident. It also pointed out that applications with **no** follow-up date sort *before* dated ones, because MongoDB puts null first in an ascending sort. | Read the test and confirmed the dates are inserted out of order. Checked the sort in `application.controller.js` (`{ followUpDate: 1 }`). Ran `npm test --prefix server`: 26/26 pass. | New test kept. Found a real UX issue: on the "Follow-up date" sort, undated applications appear at the top instead of the bottom. |
 | 3 | Fix: put applications with no follow-up date last in the "Follow-up date" sort | Explained that a normal MongoDB ascending sort always puts empty dates first, and added a `findByFollowUp` helper in `application.controller.js`. It uses an aggregation pipeline (`$addFields` a `noFollowUp` flag → `$sort` by that flag, then the date → `$skip`/`$limit`). The results are turned back into Mongoose documents so the API still returns `id` rather than `_id`. It also added a test covering the order and page 2. | Read the diff. Checked that the other sorts still use the normal query, that `$ifNull` covers both missing and `null` dates, and that the total count is unchanged. Ran `npm test --prefix server`: 27/27 pass. Code0's first browser check hit my already-running old API and showed the old order; after restarting, the demo data shows Northwind, Acme, Contoso, then the undated Globex, Initech, Umbrella and Stark. | Bug fixed with a regression test. Lesson: the API dev server doesn't reload by itself, so restart it before checking a backend change in the browser. |
+| 4 | Refactor: replace `window.confirm()` with a reusable `ConfirmDialog` | Built a controlled `ConfirmDialog` on the native `<dialog>` element. I chose the plain component over a promise-based hook because there is only one place that uses it, and the native element over a hand-written overlay because the browser handles focus trapping, Escape and the backdrop. It wired the dialog into the dashboard, added a `showModal()` stand-in for jsdom in the test setup, and wrote 15 tests. | Read the component and the dashboard change. Ran `npm test --prefix client` (24/24) and lint. Code0 had only checked against the jsdom stand-in, so I checked it in a real browser: focus starts on Cancel; Escape, a backdrop click and Cancel each close it with the row still there; focus returns to the row's Delete button; confirming removes the row and the counts update. | No `window.confirm()` left. Code0 committed the work automatically, and its first commit also took in earlier uncommitted changes, which I noted when reviewing the history. |
+| 5 | Debug: why does the app log me out after restarting the API? | Traced it to the server rather than the client. In `dev:memory` mode the database is in-memory, so a restart wipes it and the seed creates the demo user with a new `_id`. The old token still verifies (same secret), but `requireAuth` can't find the user and returns 401 "Account no longer exists", and the client correctly treats a 401 as a logout. It also pointed out what does **not** cause it: the server being briefly unreachable keeps you signed in with a retry, which is the earlier bug fix. | Checked every cited line: token signing in `auth.controller.js`, the user lookup in `middleware/auth.js`, the seed, the 401 handling in `api/client.js`, and `AuthContext.jsx`. All matched. Reproduced it by restarting `npm run dev:memory` and reloading. | No code change needed: this is correct behaviour, since a token for a deleted account shouldn't keep you signed in. With a real MongoDB and a fixed `JWT_SECRET`, restarts don't log you out. Documented in Known limitations. |
