@@ -18,6 +18,23 @@ async function findOwned(req) {
   return application;
 }
 
+/**
+ * Earliest follow-up first, with undated applications last. A plain ascending
+ * sort would put them first, because MongoDB orders null before any date.
+ */
+async function findByFollowUp(filter, skip, limit) {
+  const docs = await Application.aggregate([
+    { $match: filter },
+    { $addFields: { noFollowUp: { $eq: [{ $ifNull: ['$followUpDate', null] }, null] } } },
+    { $sort: { noFollowUp: 1, ...SORTS.followUp } },
+    { $skip: skip },
+    { $limit: limit },
+    { $project: { noFollowUp: 0 } },
+  ]);
+  // Hydrate so the response goes through the model's toJSON (id instead of _id).
+  return docs.map((doc) => Application.hydrate(doc));
+}
+
 export async function listApplications(req, res) {
   const { status, search, sort, page, limit } = req.valid.query;
 
@@ -28,11 +45,11 @@ export async function listApplications(req, res) {
     filter.$or = [{ company: pattern }, { role: pattern }, { location: pattern }];
   }
 
+  const skip = (page - 1) * limit;
   const [items, total] = await Promise.all([
-    Application.find(filter)
-      .sort(SORTS[sort])
-      .skip((page - 1) * limit)
-      .limit(limit),
+    sort === 'followUp'
+      ? findByFollowUp(filter, skip, limit)
+      : Application.find(filter).sort(SORTS[sort]).skip(skip).limit(limit),
     Application.countDocuments(filter),
   ]);
 

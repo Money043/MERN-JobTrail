@@ -94,6 +94,43 @@ describe('listing, filtering and searching', () => {
     assert.deepEqual(res.body.pagination, { page: 2, limit: 2, total: 3, pages: 2 });
   });
 
+  it('sorts by follow-up date, earliest first', async () => {
+    // Created out of order so insertion order can't make the test pass by accident.
+    await create(alice, { company: 'FollowUp March', role: 'Dev', followUpDate: '2027-03-01' });
+    await create(alice, { company: 'FollowUp January', role: 'Dev', followUpDate: '2027-01-01' });
+    await create(alice, { company: 'FollowUp February', role: 'Dev', followUpDate: '2027-02-01' });
+
+    // Searching keeps out the beforeEach rows, which have no follow-up date.
+    const res = await request(app)
+      .get('/api/applications?sort=followUp&search=FollowUp')
+      .set('Authorization', alice.auth);
+    assert.equal(res.status, 200);
+    assert.deepEqual(
+      res.body.items.map((a) => a.company),
+      ['FollowUp January', 'FollowUp February', 'FollowUp March'],
+    );
+  });
+
+  it('puts applications without a follow-up date last when sorting by follow-up', async () => {
+    // beforeEach created Acme, Globex and Initech with no follow-up date.
+    await create(alice, { company: 'Later', role: 'Dev', followUpDate: '2027-05-01' });
+    await create(alice, { company: 'Sooner', role: 'Dev', followUpDate: '2027-04-01' });
+
+    const res = await request(app).get('/api/applications?sort=followUp').set('Authorization', alice.auth);
+    assert.equal(res.status, 200);
+    const companies = res.body.items.map((a) => a.company);
+    assert.deepEqual(companies.slice(0, 2), ['Sooner', 'Later']);
+    assert.ok(res.body.items.slice(2).every((a) => a.followUpDate === null));
+    assert.ok(res.body.items.every((a) => typeof a.id === 'string' && !('_id' in a)));
+
+    // The order also holds across pages.
+    const page2 = await request(app)
+      .get('/api/applications?sort=followUp&limit=1&page=2')
+      .set('Authorization', alice.auth);
+    assert.deepEqual(page2.body.items.map((a) => a.company), ['Later']);
+    assert.equal(page2.body.pagination.total, 5);
+  });
+
   it('rejects invalid query parameters', async () => {
     const res = await request(app).get('/api/applications?status=nope&limit=500').set('Authorization', alice.auth);
     assert.equal(res.status, 400);

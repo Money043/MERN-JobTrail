@@ -100,6 +100,21 @@ textarea { resize: vertical; }
   background: #fff5f5; border: 1px solid #ffc9c9; color: var(--danger);
 }
 
+/* Confirm dialog (native <dialog>). No padding on the dialog itself, so a click
+   whose target is the <dialog> is a click on the backdrop. */
+.dialog {
+  width: min(420px, calc(100% - 2rem)); padding: 0;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); color: var(--text);
+  box-shadow: 0 12px 32px rgba(16, 24, 40, 0.18);
+}
+.dialog::backdrop { background: rgba(16, 24, 40, 0.45); }
+.dialog__body { padding: 1.25rem 1.5rem; }
+.dialog__title { font-size: 1.1rem; margin: 0 0 0.5rem; }
+.dialog__message { color: var(--muted); }
+.dialog__message p { margin: 0; }
+.dialog__actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem; }
+
 /* Auth */
 .auth { display: flex; justify-content: center; padding-top: 3rem; }
 .auth__card { width: 100%; max-width: 400px; padding: 2rem; }

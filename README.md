@@ -194,7 +194,7 @@ npm test
 
 This runs both suites:
 
-- **API (25 tests):** `server/tests/`. Real HTTP requests through Supertest against a fresh in-memory MongoDB. They cover register/login/me, password hashing, duplicate emails, validation messages, malformed JSON, unknown routes, CRUD, the database state after each write, filtering, regex-safe search, pagination, sorting, stats, follow-ups due, and **isolation between users** (user B gets 404 on user A's records, and nothing is changed).
+- **API (27 tests):** `server/tests/`. Real HTTP requests through Supertest against a fresh in-memory MongoDB. They cover register/login/me, password hashing, duplicate emails, validation messages, malformed JSON, unknown routes, CRUD, the database state after each write, filtering, regex-safe search, pagination, sorting, stats, follow-ups due, and **isolation between users** (user B gets 404 on user A's records, and nothing is changed).
 - **UI (9 tests):** `client/src/**/*.test.*`. Form validation, submitting values, showing server-side field errors, pre-filling the edit form, and date helpers.
 
 Other checks:
@@ -235,7 +235,8 @@ Checked in the browser against the running app:
 2. **Wrong server on the dev port.** The dev launcher sets `PORT` for the frontend, the API picked it up too, and `/applications/new` was served by Express. macOS also occupies port 5000. Fixed by giving the API its own default port (5050) and running the two servers separately.
 3. **Clearing filters could bring the old search back.** The debounced search value was written back to the URL after "Clear filters" had emptied it. The effect now runs only when the debounced value itself changes, and the URL update is a no-op when nothing changed.
 4. **Status cards overflowed on phones.** The 7-column grid didn't fit at 375px; it now wraps.
-5. **Login ignored where you were going.** Opening `/applications/new` while signed out and then logging in landed on the dashboard, because the login page's redirect raced the guest-route redirect. The guest route now sends you to the page you originally asked for.
+5. **Undated applications sorted first.** On the "Follow-up date" sort, applications without a follow-up date appeared above dated ones, because MongoDB orders null before any date. The list now uses an aggregation that sorts undated applications last (found with Code0; see below).
+6. **Login ignored where you were going.** Opening `/applications/new` while signed out and then logging in landed on the dashboard, because the login page's redirect raced the guest-route redirect. The guest route now sends you to the page you originally asked for.
 
 ## Screenshots
 
@@ -270,6 +271,6 @@ Suggested activities to do with Code0 on this codebase:
 
 | # | Task | How Code0 helped | What I verified independently | Outcome |
 |---|---|---|---|---|
-| 1 | | | | |
-| 2 | | | | |
-| 3 | | | | |
+| 1 | Understand the request flow for `PATCH /api/applications/:id` | Traced the request through the app middleware, router, auth, Zod validation, controller and error handler, with file and line references | Checked each cited file and line against the source. Two line numbers were slightly off. Its error table listed CastError and duplicate-key responses, which can't happen on this route because the id is checked before the database query and applications have no unique fields. Ran `npm test --prefix server` to confirm the update tests pass. | Confirmed my understanding of the flow. Code0 also pointed out that Zod silently strips unknown body fields, so a client can't overwrite `user` or `_id`. |
+| 2 | Add an API test: `sort=followUp` returns the earliest follow-up date first | Wrote the test in `server/tests/applications.test.js`. It creates three applications with follow-up dates out of order, so the order they were added in can't make it pass by accident. It also pointed out that applications with **no** follow-up date sort *before* dated ones, because MongoDB puts null first in an ascending sort. | Read the test and confirmed the dates are inserted out of order. Checked the sort in `application.controller.js` (`{ followUpDate: 1 }`). Ran `npm test --prefix server`: 26/26 pass. | New test kept. Found a real UX issue: on the "Follow-up date" sort, undated applications appear at the top instead of the bottom. |
+| 3 | Fix: put applications with no follow-up date last in the "Follow-up date" sort | Explained that a normal MongoDB ascending sort always puts empty dates first, and added a `findByFollowUp` helper in `application.controller.js`. It uses an aggregation pipeline (`$addFields` a `noFollowUp` flag → `$sort` by that flag, then the date → `$skip`/`$limit`). The results are turned back into Mongoose documents so the API still returns `id` rather than `_id`. It also added a test covering the order and page 2. | Read the diff. Checked that the other sorts still use the normal query, that `$ifNull` covers both missing and `null` dates, and that the total count is unchanged. Ran `npm test --prefix server`: 27/27 pass. Code0's first browser check hit my already-running old API and showed the old order; after restarting, the demo data shows Northwind, Acme, Contoso, then the undated Globex, Initech, Umbrella and Stark. | Bug fixed with a regression test. Lesson: the API dev server doesn't reload by itself, so restart it before checking a backend change in the browser. |
